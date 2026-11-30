@@ -3,7 +3,7 @@ name: Auto-Update All Addon Versions
 on:
   schedule:
     - cron: '0 3 * * *'  # Täglich um 03:00 UTC
-  workflow_dispatch:      # Manueller Start per Klick
+  workflow_dispatch:      # Manueller Klick im Actions-Tab
 
 jobs:
   check-all-versions:
@@ -23,43 +23,66 @@ jobs:
             echo "========================================"
             echo "Prüfe Add-on: $addon_dir"
 
-            # Image-Namen ermitteln (z.B. jorenn92/crosswatch oder filebrowser/filebrowser)
-            IMAGE=$(grep -E '^image:' "$config" | awk '{print $2}' | tr -d '"' | tr -d "'" | cut -d: -f1)
+            # 1. Image aus der config.yaml extrahieren (ohne Tags)
+            RAW_IMAGE=$(grep -E '^image:' "$config" | awk '{print $2}' | tr -d '"' | tr -d "'" | cut -d: -f1)
 
-            if [ -z "$IMAGE" ]; then
-              echo "Kein 'image:' in $config gefunden."
+            if [ -z "$RAW_IMAGE" ]; then
+              echo "Kein 'image:' in $config gefunden – überspringe."
               continue
             fi
 
+            # 2. Registry-Präfix (ghcr.io/, docker.io/, quay.io/) für GitHub-API entfernen
+            REPO_PATH=$(echo "$RAW_IMAGE" | sed -E 's|^[a-zA-Z0-9._-]+/||')
+            # Falls nur ein Teil abgeschnitten wurde und kein Slash mehr übrig ist (offizielle Docker Hub Images)
+            if [[ "$RAW_IMAGE" =~ / ]] && [[ ! "$REPO_PATH" =~ / ]]; then
+              REPO_PATH="$RAW_IMAGE"
+            fi
+            # Spezialbehandlung: ghcr.io/owner/repo -> owner/repo
+            REPO_PATH=$(echo "$RAW_IMAGE" | sed -E 's|^(ghcr\.io/|docker\.io/|quay\.io/)||')
+
+            echo "Gefundenes Image: $RAW_IMAGE"
+            echo "Ermittelter GitHub-Pfad: $REPO_PATH"
+
             LATEST_VER=""
 
-            # 1. Versuch: Offizielles GitHub Release
-            LATEST_VER=$(curl -s "https://api.github.com/repos/${IMAGE}/releases/latest" | grep '"tag_name":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+            # Versuch 1: Neuestes GitHub-Release
+            LATEST_VER=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+              "https://api.github.com/repos/${REPO_PATH}/releases/latest" | \
+              grep '"tag_name":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
 
-            # 2. Versuch: GitHub Tags
+            # Versuch 2: Neuestes GitHub-Tag (falls kein Release existiert)
             if [ -z "$LATEST_VER" ] || [ "$LATEST_VER" = "null" ]; then
-              LATEST_VER=$(curl -s "https://api.github.com/repos/${IMAGE}/tags" | grep '"name":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+              LATEST_VER=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+                "https://api.github.com/repos/${REPO_PATH}/tags" | \
+                grep '"name":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
             fi
 
-            # 3. Versuch: Docker Hub API (neuestes Tag ungleich 'latest')
-            if [ -z "$LATEST_VER" ] || [ "$LATEST_VER" = "null" ]; then
-              LATEST_VER=$(curl -s "https://registry.hub.docker.com/v2/repositories/${IMAGE}/tags?page_size=10" | grep -o '"name": *"[^"]*"' | sed 's/"name": *"//;s/"//' | grep -v 'latest' | head -n 1)
+            # Versuch 3: Neuestes Docker Hub Tag (nur bei Docker Hub Repos ohne Domain-Präfix)
+            if [[ ! "$RAW_IMAGE" =~ \. ]] && { [ -z "$LATEST_VER" ] || [ "$LATEST_VER" = "null" ]; }; then
+              LATEST_VER=$(curl -s "https://registry.hub.docker.com/v2/repositories/${REPO_PATH}/tags?page_size=10" | \
+                grep -o '"name": *"[^"]*"' | sed 's/"name": *"//;s/"//' | grep -v 'latest' | head -n 1)
             fi
 
-            # 4. Fallback: Neuesten Git-Commit-Hash (7-stellig) als Version nutzen
+            # Versuch 4: Letzter Git-Commit-Hash (7-stellig), falls Entwickler gar nicht taggen
             if [ -z "$LATEST_VER" ] || [ "$LATEST_VER" = "null" ]; then
-              LATEST_VER=$(curl -s "https://api.github.com/repos/${IMAGE}/commits/master" | grep '"sha":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | cut -c1-7)
-              if [ -z "$LATEST_VER" ] || [ "$LATEST_VER" = "null" ]; then
-                LATEST_VER=$(curl -s "https://api.github.com/repos/${IMAGE}/commits/main" | grep '"sha":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | cut -c1-7)
-              fi
+              LATEST_VER=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+                "https://api.github.com/repos/${REPO_PATH}/commits/HEAD" | \
+                grep '"sha":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | cut -c1-7)
             fi
 
-            # Version schreiben, falls gefunden
+            # 3. Gefundene Version in die config.yaml eintragen
             if [ -n "$LATEST_VER" ] && [ "$LATEST_VER" != "null" ]; then
-              echo "Gefundene Version für $addon_dir: $LATEST_VER"
-              sed -i "s/^version:.*/version: \"$LATEST_VER\"/" "$config"
+              CURRENT_VER=$(grep -E '^version:' "$config" | awk '{print $2}' | tr -d '"' | tr -d "'")
+              echo "Aktuell: $CURRENT_VER | Neueste ermittelt: $LATEST_VER"
+
+              if [ "$CURRENT_VER" != "$LATEST_VER" ]; then
+                echo "Aktualisiere $config auf Version $LATEST_VER"
+                sed -i "s/^version:.*/version: \"$LATEST_VER\"/" "$config"
+              else
+                echo "$addon_dir ist bereits aktuell."
+              fi
             else
-              echo "Keine Version für $IMAGE ermittelbar."
+              echo "Warnung: Konnte keine Upstream-Version für $RAW_IMAGE ermitteln."
             fi
           done
 
@@ -69,8 +92,8 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add */config.yaml
           if git diff --staged --quiet; then
-            echo "Alle Add-ons sind aktuell. Kein Commit nötig."
+            echo "Alle Add-ons sind aktuell. Kein Commit erforderlich."
           else
-            git commit -m "chore: auto-bump all addon versions"
+            git commit -m "chore: bump addon versions"
             git push
           fi
