@@ -3,7 +3,6 @@ description: "Web-Dateimanager für Home Assistant Verzeichnisse"
 slug: "filebrowser"
 version: "latest"
 startup: services
-boot: auto
 arch:
   - aarch64
   - amd64
@@ -13,11 +12,10 @@ ports:
 ports_description:
   8080/tcp: "Web-Interface"
 map:
-  - config:rw
+  - homeassistant_config:rw
   - share:rw
   - backup:rw
   - media:rw
-  - data:rw
 environment:
   FB_DATABASE: "/data/filebrowser.db"
   FB_ROOT: "/"
