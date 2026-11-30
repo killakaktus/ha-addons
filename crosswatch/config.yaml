@@ -1,0 +1,14 @@
+name: "Crosswatch"
+description: "Synchronisiert Watch-Status und Playlists zwischen Emby, Plex, Jellyfin und Trakt"
+slug: "crosswatch"
+version: "latest"
+startup: services
+arch:
+  - aarch64
+  - amd64
+image: "jorenn92/crosswatch"
+map:
+  - share:rw
+environment:
+  TZ: "Europe/Vienna"
+  CROSSWATCH_CONFIG: "/share/crosswatch/config.yaml"
