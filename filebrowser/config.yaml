@@ -1,7 +1,7 @@
 name: "FileBrowser"
 description: "Web-Dateimanager für Home Assistant Verzeichnisse"
 slug: "filebrowser"
-version: "latest"
+version: "v2.63.23"
 startup: services
 arch:
   - aarch64
