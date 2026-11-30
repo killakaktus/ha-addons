@@ -11,6 +11,7 @@ ports:
   4000/tcp: 4000
 ports_description:
   4000/tcp: "Web-Oberfläche"
+webui: "http://[HOST]:[PORT:4000]"
 map:
   - share:rw
 environment:
