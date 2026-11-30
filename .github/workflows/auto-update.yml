@@ -1,0 +1,36 @@
+name: Auto-Update Addon Versions
+
+on:
+  schedule:
+    - cron: '0 3 * * *'  # Läuft jeden Tag um 03:00 UTC
+  workflow_dispatch:      # Erlaubt manuelles Auslösen per Klick
+
+jobs:
+  check-versions:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Check & Update FileBrowser
+        run: |
+          LATEST_FB=$(curl -s https://api.github.com/repos/filebrowser/filebrowser/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -n "$LATEST_FB" ]; then
+            echo "Neueste FileBrowser Version: $LATEST_FB"
+            sed -i "s/^version:.*/version: \"$LATEST_FB\"/" filebrowser/config.yaml
+          fi
+
+      - name: Commit and Push Changes
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add filebrowser/config.yaml
+          if git diff --staged --quiet; then
+            echo "Alles aktuell, kein Update nötig."
+          else
+            git commit -m "chore: auto-bump addon versions to latest upstream release"
+            git push
+          fi
