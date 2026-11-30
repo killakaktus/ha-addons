@@ -8,7 +8,7 @@ arch:
   - amd64
 image: "ghcr.io/cenodude/crosswatch"
 ports:
-  4000/tcp: 4000
+  8787/tcp: 4000
 ports_description:
   4000/tcp: "Web-Oberfläche"
 webui: "http://[HOST]:[PORT:4000]"
