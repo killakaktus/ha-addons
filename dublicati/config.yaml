@@ -19,5 +19,4 @@ map:
   - config:ro
 environment:
   TZ: "Europe/Vienna"
-  PUID: "0"
-  PGID: "0"
+  SETTINGS_ENCRYPTION_KEY: "MeinGeheimerBackupSchluessel123!"
