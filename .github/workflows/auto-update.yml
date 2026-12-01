@@ -2,8 +2,8 @@ name: Auto-Update All Addon Versions
 
 on:
   schedule:
-    - cron: '0 3 * * *'  # Täglich um 03:00 UTC
-  workflow_dispatch:      # Manueller Start per Klick
+    - cron: '0 3 * * *'
+  workflow_dispatch:
 
 jobs:
   check-all-versions:
@@ -17,104 +17,98 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Login to GitHub Container Registry
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
 
       - name: Auto-Detect & Verify All Addons
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
 
           check_tag() {
-            local img="$1"
-            local tag="$2"
-            [ -z "$tag" ] \vert{}\vert{} [ "$tag" = "null" ] && return 1
-            docker manifest inspect "${img}:${tag}" > /dev/null 2>&1
+            [ -n "$2" ] && docker manifest inspect "${1}:${2}" >/dev/null 2>&1
           }
 
           resolve_tag() {
             local img="$1"
-            local candidate="$2"
-            candidate=$(echo "$candidate" | tr -d '\r\n" ')
-            [ -z "$candidate" ] \vert{}\vert{} [ "$candidate" = "null" ] && return 1
+            local cand="$2"
+            local alt=""
+            [ -z "$cand" ] && return 1
 
-            # 1. Exaktes Tag prüfen
-            if check_tag "$img" "$candidate"; then
-              echo "$candidate"
+            if check_tag "$img" "$cand"; then
+              echo "$cand"
               return 0
             fi
 
-            # 2. Alternative ohne oder mit führendem 'v' prüfen
-            if [[ "$candidate" == v* ]]; then
-              local no_v="${candidate#v}"
-              if check_tag "$img" "$no_v"; then
-                echo "$no_v"
-                return 0
-              fi
+            if [[ "$cand" == v* ]]; then
+              alt="${cand#v}"
             else
-              local with_v="v${candidate}"
-              if check_tag "$img" "$with_v"; then
-                echo "$with_v"
-                return 0
-              fi
+              alt="v${cand}"
             fi
 
+            if check_tag "$img" "$alt"; then
+              echo "$alt"
+              return 0
+            fi
             return 1
           }
 
           for config in */config.yaml; do
             [ -f "$config" ] || continue
             addon_dir=$(dirname "$config")
-            echo "========================================"
-            echo "Prüfe Add-on: $addon_dir"
+            echo "=== Prüfe Add-on: $addon_dir ==="
 
-            # Image aus config.yaml extrahieren (ohne eventuell angehängtes :tag)
-            RAW_IMAGE=$(grep -E '^image:' "$config" | awk '{print $2}' | tr -d '"' | tr -d "'" | cut -d: -f1)
+            RAW_IMAGE=$(awk '/^image:/ {print $2}' "$config" | tr -d '"' | tr -d "'" | cut -d: -f1)
+            [ -z "$RAW_IMAGE" ] && echo "Kein image-Eintrag – überspringe." && continue
 
-            if [ -z "$RAW_IMAGE" ]; then
-              echo "Kein 'image:' in $config gefunden – überspringe."
-              continue
-            fi
-
-            # Registry-Präfix für GitHub-API entfernen
-            REPO_PATH="$RAW_IMAGE"
-            REPO_PATH="${REPO_PATH#ghcr.io/}"
+            REPO_PATH="${RAW_IMAGE#ghcr.io/}"
             REPO_PATH="${REPO_PATH#docker.io/}"
             REPO_PATH="${REPO_PATH#quay.io/}"
             REPO_PATH="${REPO_PATH#lscr.io/}"
 
-            echo "Image: $RAW_IMAGE \vert{} Repo-Pfad:$REPO_PATH"
-
             VALID_VER=""
 
-            # Versuch 1: Offizielles GitHub-Release
-            CANDIDATE=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-              "https://api.github.com/repos/${REPO_PATH}/releases/latest" | \
-              grep '"tag_name":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-            VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CANDIDATE")
+            # 1. GitHub Release
+            CAND=$(curl -sH "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${REPO_PATH}/releases/latest" | jq -r '.tag_name // empty')
+            VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
 
-            # Versuch 2: Neuestes GitHub-Tag
+            # 2. GitHub Tag
             if [ -z "$VALID_VER" ]; then
-              CANDIDATE=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-                "https://api.github.com/repos/${REPO_PATH}/tags" | \
-                grep '"name":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-              VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CANDIDATE")
+              CAND=$(curl -sH "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${REPO_PATH}/tags" | jq -r 'if type=="array" then (.[0].name // empty) else empty end')
+              VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
             fi
 
-            # Versuch 3: Docker Hub Tags (nur bei Docker-Hub-Images ohne Domain-Präfix)
-            if [ -z "$VALID_VER" ] && [[ ! "$RAW_IMAGE" =~ \. ]]; then
-              CANDIDATE=$(curl -s "https://registry.hub.docker.com/v2/repositories/${REPO_PATH}/tags?page_size=15" | \
-                grep -o '"name": *"[^"]*"' | sed 's/"name": *"//;s/"//' | grep -Ev '^(latest|edge|nightly|dev|main|master)$' | head -n 1)
-              VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CANDIDATE")
+            # 3. Docker Hub Tag (nur bei Images ohne Domain)
+            if [ -z "$VALID_VER" ] && [[ "$RAW_IMAGE" != *.* ]]; then
+              CAND=$(curl -s "https://registry.hub.docker.com/v2/repositories/${REPO_PATH}/tags?page_size=15" | jq -r '(.results // [])[] | .name // empty' | grep -Ev '^(latest|edge|nightly|dev|main|master)$' | head -n 1)
+              VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
             fi
 
-            # Versuch 4: Letzter Git-Commit-Hash (7-stellig)
+            # 4. Letzter Commit-Hash
             if [ -z "$VALID_VER" ]; then
-              CANDIDATE=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-                "https://api.github.com/repos/${REPO_PATH}/commits/HEAD" | \
-                grep '"sha":' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | cut -c1-7)
-              VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CANDIDATE")
+              CAND=$(curl -sH "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${REPO_PATH}/commits/HEAD" | jq -r '.sha // empty' | cut -c1-7)
+              VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
             fi
 
-            # Nur schreiben, wenn das Tag per docker manifest inspect bestätigt wurde
             if [ -n "$VALID_VER" ]; then
-              CURRENT_VER=$(grep -E '^version:' "$config" | awk '{print $2}' | tr -d '"' | tr -
+              CURRENT_VER=$(awk '/^version:/ {print $2}' "$config" | tr -d '"' | tr -d "'")
+              echo "Verifiziert: $VALID_VER (aktuell: $CURRENT_VER)"
+              if [ "$CURRENT_VER" != "$VALID_VER" ]; then
+                sed -i "s#^version:.*#version: \"$VALID_VER\"#" "$config"
+              fi
+            else
+              echo "Kein pullbares Tag für $RAW_IMAGE gefunden."
+            fi
+          done
+
+      - name: Commit and Push Changes
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add */config.yaml
+          if git diff --staged --quiet; then
+            echo "Alles aktuell."
+          else
+            git commit -m "chore: auto-bump verified addon versions"
+            git push
+          fi
