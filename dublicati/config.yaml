@@ -16,7 +16,6 @@ webui: "http://[HOST]:[PORT:8200]"
 map:
   - share:rw
   - backup:rw
-  - config:ro
 environment:
   TZ: "Europe/Vienna"
   SETTINGS_ENCRYPTION_KEY: "MeinGeheimerBackupSchluessel123!"
