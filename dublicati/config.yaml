@@ -1,7 +1,7 @@
 name: "Duplicati"
 description: "Verschlüsselte, deduplizierte Backups auf WebDAV, SFTP, S3 oder Cloud-Speicher"
 slug: "duplicati"
-version: "latest"
+version: "2.4.1"
 init: false
 startup: services
 arch:
