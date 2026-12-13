@@ -1,7 +1,8 @@
 name: "Crosswatch"
 description: "Synchronisiert Watch-Status und Playlists zwischen Emby, Plex, Jellyfin und Trakt"
 slug: "crosswatch"
-version: "0.16.3"
+version: "0.16.4" # deine aktuelle Version beibehalten
+init: false
 startup: services
 arch:
   - aarch64
@@ -10,10 +11,11 @@ image: "ghcr.io/cenodude/crosswatch"
 ports:
   8787/tcp: 4000
 ports_description:
-  4000/tcp: "Web-Oberfläche"
-webui: "http://[HOST]:[PORT:4000]"
+  8787/tcp: "Web-Oberfläche"
+webui: "http://[HOST]:[PORT:8787]"
 map:
   - share:rw
 environment:
   TZ: "Europe/Vienna"
-  CROSSWATCH_CONFIG: "/share/crosswatch/config.yaml"
+  CONFIG_BASE: "/data"
+  CW_ALLOCATOR: "default"
