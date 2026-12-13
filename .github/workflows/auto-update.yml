@@ -24,6 +24,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
+          EXCLUDE_REGEX='(^|-|_|\.)(latest|edge|nightly|dev|development|alpha|beta|rc[0-9]*|canary|pre|test|main|master|amd64|arm64|arm64v8|arm32|armhf)($|-|_|\.)'
 
           check_tag() {
             [ -n "$2" ] && docker manifest inspect "${1}:${2}" >/dev/null 2>&1
@@ -34,6 +35,7 @@ jobs:
             local cand="$2"
             local alt=""
             [ -z "$cand" ] && return 1
+            echo "$cand" | grep -iqE "$EXCLUDE_REGEX" && return 1
 
             if check_tag "$img" "$cand"; then
               echo "$cand"
@@ -68,19 +70,19 @@ jobs:
 
             VALID_VER=""
 
-            # 1. GitHub Release
+            # 1. GitHub Release (stabil)
             CAND=$(curl -sH "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${REPO_PATH}/releases/latest" | jq -r '.tag_name // empty')
             VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
 
-            # 2. GitHub Tag
+            # 2. GitHub Tags (ohne Pre-Releases / Dev-Tags)
             if [ -z "$VALID_VER" ]; then
-              CAND=$(curl -sH "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${REPO_PATH}/tags" | jq -r 'if type=="array" then (.[0].name // empty) else empty end')
+              CAND=$(curl -sH "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${REPO_PATH}/tags" | jq -r 'if type=="array" then (.[].name // empty) else empty end' | grep -iEv "$EXCLUDE_REGEX" | head -n 1)
               VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
             fi
 
-            # 3. Docker Hub Tag (nur bei Images ohne Domain)
+            # 3. Docker Hub Tags (ohne Dev-, Beta-, RC- und Arch-Tags)
             if [ -z "$VALID_VER" ] && [[ "$RAW_IMAGE" != *.* ]]; then
-              CAND=$(curl -s "https://registry.hub.docker.com/v2/repositories/${REPO_PATH}/tags?page_size=15" | jq -r '(.results // [])[] | .name // empty' | grep -Ev '^(latest|edge|nightly|dev|main|master)$' | head -n 1)
+              CAND=$(curl -s "https://registry.hub.docker.com/v2/repositories/${REPO_PATH}/tags?page_size=30" | jq -r '(.results // [])[] | .name // empty' | grep -iEv "$EXCLUDE_REGEX" | head -n 1)
               VALID_VER=$(resolve_tag "$RAW_IMAGE" "$CAND")
             fi
 
@@ -97,7 +99,7 @@ jobs:
                 sed -i "s#^version:.*#version: \"$VALID_VER\"#" "$config"
               fi
             else
-              echo "Kein pullbares Tag für $RAW_IMAGE gefunden."
+              echo "Kein stabiles Tag für $RAW_IMAGE gefunden."
             fi
           done
 
