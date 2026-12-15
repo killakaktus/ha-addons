@@ -1,7 +1,7 @@
 name: "Crosswatch"
 description: "Synchronisiert Watch-Status und Playlists zwischen Emby, Plex, Jellyfin und Trakt"
 slug: "crosswatch"
-version: "0.16.4" # deine aktuelle Version beibehalten
+version: "0.16.5"
 init: false
 startup: services
 arch:
